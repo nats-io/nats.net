@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
@@ -174,7 +175,7 @@ public class NatsKVStore : INatsKVStore
 
         // First try to create a new entry
         var resultUpdate = await TryUpdateInternalAsync(key, value, revision: 0, ttl, serializer, cancellationToken);
-        if (resultUpdate.Success)
+        if (resultUpdate.Success || resultUpdate.Error is not NatsKVWrongLastRevisionException)
         {
             return resultUpdate;
         }
@@ -187,15 +188,16 @@ public class NatsKVStore : INatsKVStore
         {
             return new NatsKVCreateException();
         }
-        else if (resultReadExisting.Error is NatsKVKeyDeletedException deletedException)
+
+        // If our previous call errored because the last entry is deleted, then that's ok, we update with the deleted revision
+        if (resultReadExisting.Error is NatsKVKeyDeletedException or NatsKVKeyNotFoundException)
         {
-            // If our previous call errored because the last entry is deleted, then that's ok, we update with the deleted revision
-            return await TryUpdateInternalAsync(key, value, deletedException.Revision, ttl, serializer, cancellationToken);
+            var revision = (resultReadExisting.Error as NatsKVKeyDeletedException)?.Revision;
+            var resultUpdateDeleted = await TryUpdateInternalAsync(key, value, revision ?? 0, ttl, serializer, cancellationToken);
+            return !resultUpdateDeleted.Success && resultUpdateDeleted.Error is NatsKVWrongLastRevisionException ? new NatsKVCreateException() : resultUpdateDeleted;
         }
-        else
-        {
-            return resultReadExisting.Error;
-        }
+
+        return resultReadExisting.Error;
     }
 
     /// <inheritdoc />
@@ -713,7 +715,29 @@ public class NatsKVStore : INatsKVStore
             subOpts: default,
             cancellationToken: cancellationToken);
 
-        await watcher.InitAsync();
+        try
+        {
+            await watcher.InitAsync();
+        }
+        catch
+        {
+            // The watcher is never returned to the caller, so dispose it here. Otherwise its
+            // delivery subscription stays registered on the connection and keeps any consumer
+            // the server did create alive.
+            try
+            {
+                await watcher.DisposeAsync();
+            }
+            catch (Exception e)
+            {
+                // The caller needs the error that failed the call, not the cleanup one.
+                JetStreamContext.Connection.Opts.LoggerFactory
+                    .CreateLogger<NatsKVStore>()
+                    .LogWarning(NatsKVLogEvents.Internal, e, "Error disposing watcher after consumer creation failed");
+            }
+
+            throw;
+        }
 
         return watcher;
     }
