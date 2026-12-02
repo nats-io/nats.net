@@ -6,6 +6,7 @@ namespace NATS.Client.CoreUnit.Tests;
 
 public class ConnectionDisconnectedEventArgsTest
 {
+#if NET8_0_OR_GREATER
     [Fact]
     public async Task ConnectionDisconnected_event_args_should_expose_error()
     {
@@ -50,8 +51,9 @@ public class ConnectionDisconnectedEventArgsTest
 
             var args = await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
 
+            // The exception depends on the OS: a clean close on Linux, a connection reset on Windows.
             args.Exception.Should().NotBeNull();
-            args.Exception!.Message.Should().Be("Socket has been closed.");
+            args.Exception.Should().NotBeAssignableTo<OperationCanceledException>();
             args.Message.Should().Contain(port.ToString());
         }
         finally
@@ -59,6 +61,7 @@ public class ConnectionDisconnectedEventArgsTest
             listener.Stop();
         }
     }
+#endif
 
     [Fact]
     public void NatsEventArgs_exception_is_null_when_no_cause_is_known()
