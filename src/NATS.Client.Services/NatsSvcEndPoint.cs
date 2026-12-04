@@ -251,76 +251,86 @@ public class NatsSvcEndpoint<T> : NatsSvcEndpointBase
         {
             await foreach (var svcMsg in _channel.Reader.ReadAllAsync(_cancellationToken).ConfigureAwait(false))
             {
-                Interlocked.Increment(ref _requests);
-                stopwatch.Restart();
-
-                // The endpoint is the server side of the request, so this message's receive
-                // activity is the span its handling belongs to. Make it current for the
-                // duration of the handler so spans the handler starts nest under it: receive
-                // activities are kept off the ambient context because they are created on the
-                // read loop, but this is the handler loop's own task and the ambient value is
-                // put back below.
-                var activity = svcMsg.Headers?.Activity;
-                var ambient = Activity.Current;
-                if (activity is not null)
-                    Activity.Current = activity;
-
+                // Handler exceptions get an error reply below, but the code around the handler can
+                // throw too, e.g. an ActivityListener callback when the activity is ended. That must
+                // not take this loop down with it: only cancellation or a completed channel ends it.
                 try
                 {
-                    await _handler(svcMsg).ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    Telemetry.SetException(activity, e);
+                    Interlocked.Increment(ref _requests);
+                    stopwatch.Restart();
 
-                    int code;
-                    string message;
-                    string body;
-                    if (e is NatsSvcEndpointException epe)
-                    {
-                        code = epe.Code;
-                        message = epe.Message;
-                        body = epe.Body;
-                    }
-                    else
-                    {
-                        // Do not expose exceptions unless explicitly
-                        // thrown as NatsSvcEndpointException
-                        code = 999;
-                        message = "Handler error";
-                        body = string.Empty;
-
-                        // Only log unknown exceptions
-                        _logger.LogError(NatsSvcLogEvents.Endpoint, e, "Endpoint {Name} error processing message", Name);
-                    }
+                    // The endpoint is the server side of the request, so this message's receive
+                    // activity is the span its handling belongs to. Make it current for the
+                    // duration of the handler so spans the handler starts nest under it: receive
+                    // activities are kept off the ambient context because they are created on the
+                    // read loop, but this is the handler loop's own task and the ambient value is
+                    // put back below.
+                    var activity = svcMsg.Headers?.Activity;
+                    var ambient = Activity.Current;
+                    if (activity is not null)
+                        Activity.Current = activity;
 
                     try
                     {
-                        if (string.IsNullOrWhiteSpace(body))
+                        await _handler(svcMsg).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        Telemetry.SetException(activity, e);
+
+                        int code;
+                        string message;
+                        string body;
+                        if (e is NatsSvcEndpointException epe)
                         {
-                            await svcMsg.ReplyErrorAsync(code, message, cancellationToken: _cancellationToken);
+                            code = epe.Code;
+                            message = epe.Message;
+                            body = epe.Body;
                         }
                         else
                         {
-                            await svcMsg.ReplyErrorAsync(code, message, data: Encoding.UTF8.GetBytes(body), cancellationToken: _cancellationToken);
+                            // Do not expose exceptions unless explicitly
+                            // thrown as NatsSvcEndpointException
+                            code = 999;
+                            message = "Handler error";
+                            body = string.Empty;
+
+                            // Only log unknown exceptions
+                            _logger.LogError(NatsSvcLogEvents.Endpoint, e, "Endpoint {Name} error processing message", Name);
+                        }
+
+                        try
+                        {
+                            if (string.IsNullOrWhiteSpace(body))
+                            {
+                                await svcMsg.ReplyErrorAsync(code, message, cancellationToken: _cancellationToken);
+                            }
+                            else
+                            {
+                                await svcMsg.ReplyErrorAsync(code, message, data: Encoding.UTF8.GetBytes(body), cancellationToken: _cancellationToken);
+                            }
+                        }
+                        catch (Exception e1)
+                        {
+                            _logger.LogError(NatsSvcLogEvents.Endpoint, e1, "Endpoint {Name} error responding", Name);
                         }
                     }
-                    catch (Exception e1)
+                    finally
                     {
-                        _logger.LogError(NatsSvcLogEvents.Endpoint, e1, "Endpoint {Name} error responding", Name);
+                        Interlocked.Add(ref _processingTime, ToNanos(stopwatch.Elapsed));
+
+                        // Restore before ending: EndActivity preserves whatever is current, and
+                        // right now that is the activity about to be stopped.
+                        Telemetry.RestoreCurrentActivity(ambient);
+
+                        // The endpoint consumes the message itself rather than handing it to an
+                        // ActivityEndingMsgReader, so nothing downstream would ever end this.
+                        Telemetry.EndActivity(activity);
                     }
                 }
-                finally
+                catch (Exception e) when (e is not OperationCanceledException)
                 {
-                    Interlocked.Add(ref _processingTime, ToNanos(stopwatch.Elapsed));
-
-                    // Restore before ending: EndActivity preserves whatever is current, and
-                    // right now that is the activity about to be stopped.
-                    Telemetry.RestoreCurrentActivity(ambient);
-
-                    // The endpoint consumes the message itself rather than handing it to an
-                    // ActivityEndingMsgReader, so nothing downstream would ever end this.
-                    Telemetry.EndActivity(activity);
+                    _logger.LogError(NatsSvcLogEvents.Endpoint, e, "Endpoint {Name} error handling message", Name);
                 }
             }
         }
