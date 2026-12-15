@@ -584,6 +584,168 @@ public class ServicesTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new NatsSvcConfig("s1", "1.0.0") { EndpointConcurrency = concurrency });
 
     [Fact]
+    public async Task End_points_on_one_service_honor_their_own_concurrency()
+    {
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = cts.Token;
+
+        await using var server = await NatsServerProcess.StartAsync();
+        await using var nats = new NatsConnection(new NatsOpts { Url = server.Url });
+        await nats.ConnectRetryAsync();
+        var svc = new NatsSvcContext(nats);
+
+        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0"), cancellationToken);
+
+        var serialInFlight = 0;
+        var serialMax = 0;
+        var serialStarted = 0;
+        var serialFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parallelInFlight = 0;
+        var parallelMax = 0;
+        var parallelStarted = 0;
+        var parallelAllStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandlers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await s1.AddEndpointAsync<int>(
+            handler: async m =>
+            {
+                ObserveInFlight(ref serialInFlight, ref serialMax);
+                if (Interlocked.Increment(ref serialStarted) == 1)
+                    serialFirst.TrySetResult();
+
+                try
+                {
+                    await releaseHandlers.Task.WaitAsync(cancellationToken);
+                    await m.ReplyAsync(m.Data, cancellationToken: cancellationToken);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref serialInFlight);
+                }
+            },
+            opts: new NatsSvcEndpointOpts { Concurrency = 1 },
+            name: "serial",
+            cancellationToken: cancellationToken);
+
+        var group = await s1.AddGroupAsync("g", cancellationToken: cancellationToken);
+        await group.AddEndpointAsync<int>(
+            handler: async m =>
+            {
+                ObserveInFlight(ref parallelInFlight, ref parallelMax);
+                if (Interlocked.Increment(ref parallelStarted) == 4)
+                    parallelAllStarted.TrySetResult();
+
+                try
+                {
+                    await releaseHandlers.Task.WaitAsync(cancellationToken);
+                    await m.ReplyAsync(m.Data, cancellationToken: cancellationToken);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref parallelInFlight);
+                }
+            },
+            opts: new NatsSvcEndpointOpts { Concurrency = 4 },
+            name: "parallel",
+            cancellationToken: cancellationToken);
+
+        var serialReplies = Enumerable.Range(0, 2)
+            .Select(i => nats.RequestAsync<int, int>("serial", i, cancellationToken: cancellationToken).AsTask())
+            .ToList();
+        var parallelReplies = Enumerable.Range(0, 6)
+            .Select(i => nats.RequestAsync<int, int>("g.parallel", i, cancellationToken: cancellationToken).AsTask())
+            .ToList();
+
+        await Task.WhenAll(serialFirst.Task, parallelAllStarted.Task).WaitAsync(cancellationToken);
+
+        // Held handlers make the plateau the max in flight. The serial endpoint
+        // stays on its first request, and the other stops at four.
+        await Task.Delay(500, cancellationToken);
+        Assert.Equal(1, Volatile.Read(ref serialStarted));
+        Assert.Equal(1, Volatile.Read(ref serialMax));
+        Assert.Equal(4, Volatile.Read(ref parallelStarted));
+        Assert.Equal(4, Volatile.Read(ref parallelMax));
+
+        releaseHandlers.SetResult();
+
+        var serial = await Task.WhenAll(serialReplies);
+        var parallel = await Task.WhenAll(parallelReplies);
+        Assert.Equal(new[] { 0, 1 }, serial.Select(r => r.Data));
+        Assert.Equal(Enumerable.Range(0, 6), parallel.Select(r => r.Data));
+        Assert.Equal(2, Volatile.Read(ref serialStarted));
+        Assert.Equal(6, Volatile.Read(ref parallelStarted));
+        Assert.Equal(1, Volatile.Read(ref serialMax));
+        Assert.Equal(4, Volatile.Read(ref parallelMax));
+    }
+
+    [Fact]
+    public async Task End_point_uses_service_concurrency_when_opts_concurrency_is_null()
+    {
+        const int concurrency = 4;
+        const int requests = concurrency + 2;
+
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = cts.Token;
+
+        await using var server = await NatsServerProcess.StartAsync();
+        await using var nats = new NatsConnection(new NatsOpts { Url = server.Url });
+        await nats.ConnectRetryAsync();
+        var svc = new NatsSvcContext(nats);
+
+        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0") { EndpointConcurrency = concurrency }, cancellationToken);
+
+        var inFlight = 0;
+        var maxInFlight = 0;
+        var started = 0;
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHandlers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await s1.AddEndpointAsync<int>(
+            handler: async m =>
+            {
+                ObserveInFlight(ref inFlight, ref maxInFlight);
+                if (Interlocked.Increment(ref started) == concurrency)
+                    allStarted.TrySetResult();
+
+                try
+                {
+                    await releaseHandlers.Task.WaitAsync(cancellationToken);
+                    await m.ReplyAsync(m.Data * m.Data, cancellationToken: cancellationToken);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref inFlight);
+                }
+            },
+            opts: new NatsSvcEndpointOpts { Concurrency = null },
+            name: "e1",
+            cancellationToken: cancellationToken);
+
+        var replyTasks = Enumerable.Range(0, requests)
+            .Select(i => nats.RequestAsync<int, int>("e1", i, cancellationToken: cancellationToken).AsTask())
+            .ToList();
+
+        await allStarted.Task.WaitAsync(cancellationToken);
+
+        await Task.Delay(500, cancellationToken);
+        Assert.Equal(concurrency, Volatile.Read(ref started));
+        Assert.Equal(concurrency, Volatile.Read(ref maxInFlight));
+
+        releaseHandlers.SetResult();
+
+        var replies = await Task.WhenAll(replyTasks);
+        Assert.Equal(Enumerable.Range(0, requests).Select(i => i * i), replies.Select(r => r.Data));
+        Assert.Equal(requests, Volatile.Read(ref started));
+        Assert.Equal(concurrency, Volatile.Read(ref maxInFlight));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Endpoint_opts_concurrency_must_be_at_least_one(int concurrency) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new NatsSvcEndpointOpts { Concurrency = concurrency });
+
+    [Fact]
     public async Task Stop_service_without_end_points_does_not_throw()
     {
         var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -1363,5 +1525,18 @@ public class ServicesTests
         stopwatch.Stop();
 
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(15), $"AddServiceAsync took {stopwatch.Elapsed}");
+    }
+
+    private static void ObserveInFlight(ref int inFlight, ref int max)
+    {
+        var current = Interlocked.Increment(ref inFlight);
+        var observed = 0;
+        do
+        {
+            observed = Volatile.Read(ref max);
+            if (current <= observed)
+                return;
+        }
+        while (Interlocked.CompareExchange(ref max, current, observed) != observed);
     }
 }
