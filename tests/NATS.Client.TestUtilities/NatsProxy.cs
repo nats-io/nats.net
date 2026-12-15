@@ -17,7 +17,7 @@ public class NatsProxy : IDisposable
     private readonly Stopwatch _watch = new();
     private int _syncCount;
 
-    public NatsProxy(int port, ITestOutputHelper? outputHelper = null, bool trace = false)
+    public NatsProxy(int port, ITestOutputHelper? outputHelper = null, bool trace = false, int bufferSize = 0)
     {
         _outputHelper = outputHelper;
         _trace = trace;
@@ -35,14 +35,14 @@ public class NatsProxy : IDisposable
                 lock (_clients)
                 {
                     tcpClient1.NoDelay = true;
-                    tcpClient1.ReceiveBufferSize = 0;
-                    tcpClient1.SendBufferSize = 0;
+                    tcpClient1.ReceiveBufferSize = bufferSize;
+                    tcpClient1.SendBufferSize = bufferSize;
                     _clients.Add(tcpClient1);
 
                     tcpClient2 = new TcpClient("127.0.0.1", port);
                     tcpClient2.NoDelay = true;
-                    tcpClient2.ReceiveBufferSize = 0;
-                    tcpClient2.SendBufferSize = 0;
+                    tcpClient2.ReceiveBufferSize = bufferSize;
+                    tcpClient2.SendBufferSize = bufferSize;
                     _clients.Add(tcpClient2);
                 }
 

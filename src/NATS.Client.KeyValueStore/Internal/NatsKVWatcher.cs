@@ -267,6 +267,10 @@ internal sealed class NatsKVWatcher<T> : IAsyncDisposable
                             if (string.Equals(msg.Subject, subSubject))
                             {
                                 // Control message: e.g. heartbeat
+                                if (msg.Headers is { } controlHeaders && controlHeaders.TryGetValue("Nats-Consumer-Stalled", out var flowControlReplyTo))
+                                {
+                                    await _nats.PublishAsync(flowControlReplyTo, cancellationToken: _cancellationToken);
+                                }
                             }
                             else
                             {
