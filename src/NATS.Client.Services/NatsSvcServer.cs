@@ -102,8 +102,14 @@ public class NatsSvcServer : INatsSvcServer
     /// <remarks>
     /// One of name or subject must be specified.
     /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
     public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
     {
+        if (opts is null)
+        {
+            throw new ArgumentNullException(nameof(opts));
+        }
+
         queueGroup ??= _config.UseQueueGroup ? _config.QueueGroup : null;
         return AddEndpointInternalAsync<T>(handler, name, subject, queueGroup, metadata, serializer, opts.Concurrency, cancellationToken);
     }
@@ -492,8 +498,14 @@ public class NatsSvcServer : INatsSvcServer
         /// <remarks>
         /// One of name or subject must be specified.
         /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
         public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
         {
+            if (opts is null)
+            {
+                throw new ArgumentNullException(nameof(opts));
+            }
+
             subject ??= name;
             var epSubject = subject != null ? $"{GroupName}{_dot}{subject}" : null;
             queueGroup ??= QueueGroup ?? (_server._config.UseQueueGroup ? _server._config.QueueGroup : null);

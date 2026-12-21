@@ -746,6 +746,33 @@ public class ServicesTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new NatsSvcEndpointOpts { Concurrency = concurrency });
 
     [Fact]
+    public async Task Add_end_point_throws_when_opts_is_null()
+    {
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = cts.Token;
+
+        await using var server = await NatsServerProcess.StartAsync();
+        await using var nats = new NatsConnection(new NatsOpts { Url = server.Url });
+        await nats.ConnectRetryAsync();
+        var svc = new NatsSvcContext(nats);
+
+        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0"), cancellationToken);
+        var group = await s1.AddGroupAsync("g", cancellationToken: cancellationToken);
+
+        var serverException = Assert.Throws<ArgumentNullException>(() =>
+        {
+            s1.AddEndpointAsync<int>(_ => ValueTask.CompletedTask, opts: null!, cancellationToken: cancellationToken);
+        });
+        Assert.Equal("opts", serverException.ParamName);
+
+        var groupException = Assert.Throws<ArgumentNullException>(() =>
+        {
+            group.AddEndpointAsync<int>(_ => ValueTask.CompletedTask, opts: null!, cancellationToken: cancellationToken);
+        });
+        Assert.Equal("opts", groupException.ParamName);
+    }
+
+    [Fact]
     public async Task Stop_service_without_end_points_does_not_throw()
     {
         var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
