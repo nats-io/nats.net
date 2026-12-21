@@ -366,6 +366,56 @@ public class NatsKVWatcherTest
     }
 
     [Fact]
+    public async Task Watch_recovers_from_stalled_flow_control()
+    {
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var cancellationToken = cts.Token;
+
+        await using var nats1 = new NatsConnection(new NatsOpts { Url = _server.Url });
+        await nats1.ConnectRetryAsync();
+        var prefix = _server.GetNextId();
+        var bucket = $"{prefix}b1";
+        var store1 = await new NatsKVContext(new NatsJSContext(nats1)).CreateStoreAsync(bucket, cancellationToken: cancellationToken);
+
+        // Put more than the server's initial flow control window (2 MiB)
+        const int max = 100;
+        var value = new string('x', 32 * 1024);
+        for (var i = 0; i < max; i++)
+        {
+            await store1.PutAsync($"k{i}", value, cancellationToken: cancellationToken);
+        }
+
+        // Drop the first flow control reply so the consumer stalls, as if the reply
+        // was lost during a reconnect. Later replies to the stalled subject go through.
+        // Default proxy socket buffers are too small to move a few MiB in time.
+        var proxy = new NatsProxy(_server.Port, bufferSize: 1024 * 1024);
+        var dropped = 0;
+        proxy.ClientInterceptors.Add(m =>
+        {
+            if (m != null && m.Contains("PUB $JS.FC.") && Interlocked.CompareExchange(ref dropped, 1, 0) == 0)
+                return null;
+
+            return m;
+        });
+
+        await using var nats2 = new NatsConnection(new NatsOpts { Url = $"nats://127.0.0.1:{proxy.Port}" });
+        await nats2.ConnectRetryAsync();
+        var store2 = await new NatsKVContext(new NatsJSContext(nats2)).GetStoreAsync(bucket, cancellationToken: cancellationToken);
+
+        var opts = new NatsKVWatchOpts { IdleHeartbeat = TimeSpan.FromSeconds(1) };
+        var count = 0;
+        await foreach (var entry in store2.WatchAsync<string>(opts: opts, cancellationToken: cancellationToken))
+        {
+            _output.WriteLine($"WATCH: {entry.Key} ({entry.Revision})");
+            if (++count == max)
+                break;
+        }
+
+        Assert.Equal(1, Volatile.Read(ref dropped));
+        Assert.Equal(max, count);
+    }
+
+    [Fact]
     public async Task Watch_empty_bucket_for_end_of_data()
     {
         var timeout = TimeSpan.FromSeconds(10);
