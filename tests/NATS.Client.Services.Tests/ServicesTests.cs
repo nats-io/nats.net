@@ -469,6 +469,61 @@ public class ServicesTests
         Assert.Equal(requests, Volatile.Read(ref started));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public async Task End_point_keeps_handling_requests_when_ending_the_receive_activity_throws(int concurrency)
+    {
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = cts.Token;
+
+        // The listener is process-wide, so only fail activities for this test's subject.
+        var subject = $"e1.{Guid.NewGuid():N}";
+        var throws = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == NatsTelemetry.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.Kind == ActivityKind.Consumer
+                    && Equals(activity.GetTagItem("messaging.destination.name"), subject)
+                    && Interlocked.Increment(ref throws) <= concurrency)
+                {
+                    throw new InvalidOperationException("listener failed");
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await using var server = await NatsServerProcess.StartAsync();
+        await using var nats = new NatsConnection(new NatsOpts { Url = server.Url });
+        await nats.ConnectRetryAsync();
+        var svc = new NatsSvcContext(nats);
+
+        await using var s1 = await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0") { EndpointConcurrency = concurrency }, cancellationToken);
+
+        await s1.AddEndpointAsync<int>(
+            name: "e1",
+            subject: subject,
+            handler: async m => await m.ReplyAsync(m.Data * m.Data, cancellationToken: cancellationToken),
+            cancellationToken: cancellationToken);
+
+        var replyOpts = new NatsSubOpts { Timeout = TimeSpan.FromSeconds(5) };
+
+        // Ending the receive activity throws once per handler loop, after each handler has replied.
+        for (var i = 0; i < concurrency; i++)
+        {
+            var reply = await nats.RequestAsync<int, int>(subject, i, replyOpts: replyOpts, cancellationToken: cancellationToken);
+            Assert.Equal(i * i, reply.Data);
+        }
+
+        // The endpoint must still answer once every handler loop has seen a failure.
+        var next = await nats.RequestAsync<int, int>(subject, 3, replyOpts: replyOpts, cancellationToken: cancellationToken);
+        Assert.Equal(9, next.Data);
+        Assert.True(Volatile.Read(ref throws) > concurrency);
+    }
+
     [Fact]
     public async Task End_point_stats_are_correct_when_handling_requests_concurrently()
     {
