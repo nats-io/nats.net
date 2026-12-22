@@ -42,8 +42,10 @@ public class SocketWriteTimeoutTest
         await nats.PingAsync(cts.Token);
     }
 
-    [Fact]
-    public async Task Socket_write_timeout_disabled_keeps_stalled_connection()
+    [Theory]
+    [InlineData("00:00:00")] // TimeSpan.Zero
+    [InlineData("-00:00:00.001")] // Timeout.InfiniteTimeSpan
+    public async Task Socket_write_timeout_disabled_keeps_stalled_connection(string socketWriteTimeout)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var server = CreateServerThatStallsFirstConnection(cts.Token);
@@ -53,7 +55,7 @@ public class SocketWriteTimeoutTest
             Url = server.Url,
             PingInterval = TimeSpan.FromMinutes(5),
             CommandTimeout = TimeSpan.FromSeconds(1),
-            SocketWriteTimeout = TimeSpan.Zero,
+            SocketWriteTimeout = TimeSpan.Parse(socketWriteTimeout, CultureInfo.InvariantCulture),
 
             // no inbox subscription, so disposing the still stalled connection has no UNSUB to wait for
             RequestReplyMode = NatsRequestReplyMode.SharedInbox,
