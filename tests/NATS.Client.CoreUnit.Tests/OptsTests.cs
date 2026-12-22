@@ -29,6 +29,12 @@ public class OptsUrlTests
     }
 
     [Fact]
+    public void Socket_write_timeout_is_disabled_by_default()
+    {
+        NatsOpts.Default.SocketWriteTimeout.Should().Be(TimeSpan.Zero);
+    }
+
+    [Fact]
     public void Should_bind_configuration_to_natsopts_only_once()
     {
         // Arrange
