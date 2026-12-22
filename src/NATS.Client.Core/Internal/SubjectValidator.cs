@@ -72,6 +72,39 @@ internal static class SubjectValidator
         }
     }
 
+    /// <summary>
+    /// Validates the prefix used to build concrete inbox subjects. An empty prefix is allowed.
+    /// </summary>
+    /// <param name="prefix">The inbox prefix to validate.</param>
+    /// <exception cref="NatsException">Thrown when the prefix contains empty tokens, wildcard tokens or protocol whitespace.</exception>
+    public static void ValidateInboxPrefix(string prefix)
+    {
+        if (prefix.Length == 0)
+        {
+            return;
+        }
+
+        if (prefix.AsSpan().IndexOfAny(WhitespaceChars) >= 0)
+        {
+            ThrowOnBadInboxPrefix(prefix);
+        }
+
+        var tokenStart = 0;
+        for (var i = 0; i <= prefix.Length; i++)
+        {
+            if (i == prefix.Length || prefix[i] == '.')
+            {
+                var tokenLength = i - tokenStart;
+                if (tokenLength == 0 || (tokenLength == 1 && (prefix[tokenStart] == '*' || prefix[tokenStart] == '>')))
+                {
+                    ThrowOnBadInboxPrefix(prefix);
+                }
+
+                tokenStart = i + 1;
+            }
+        }
+    }
+
     // Uses adaptive algorithm: manual loop for short subjects (< 16 chars) with
     // branch-predicted early exit, SIMD-optimized IndexOfAny for longer subjects.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -103,4 +136,7 @@ internal static class SubjectValidator
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowOnBadQueueGroup() => throw new NatsException("Queue group is invalid.");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowOnBadInboxPrefix(string prefix) => throw new NatsException($"Inbox prefix '{prefix}' is invalid.");
 }

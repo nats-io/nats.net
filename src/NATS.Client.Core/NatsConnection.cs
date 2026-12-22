@@ -96,6 +96,8 @@ public partial class NatsConnection : INatsConnection
 
     public NatsConnection(NatsOpts opts)
     {
+        SubjectValidator.ValidateInboxPrefix(opts.InboxPrefix);
+
         _logger = opts.LoggerFactory.CreateLogger<NatsConnection>();
         Opts = opts.ReadUserInfoFromConnectionString();
         ConnectionState = NatsConnectionState.Closed;

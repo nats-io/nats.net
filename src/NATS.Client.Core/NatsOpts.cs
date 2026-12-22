@@ -109,6 +109,14 @@ public sealed record NatsOpts
 
     public bool UseThreadPoolCallback { get; init; } = false;
 
+    /// <summary>
+    /// Prefix for generated inbox subjects. Defaults to <c>_INBOX</c>; an empty prefix is allowed.
+    /// </summary>
+    /// <remarks>
+    /// A non-empty prefix must not contain empty dot-separated tokens, wildcard tokens (<c>*</c> or <c>&gt;</c>),
+    /// spaces, tabs, carriage returns or line feeds. Invalid prefixes cause <see cref="NatsConnection"/>
+    /// construction to throw <see cref="NatsException"/> before connecting to a server.
+    /// </remarks>
     public string InboxPrefix { get; init; } = "_INBOX";
 
     public bool NoRandomize { get; init; } = false;
