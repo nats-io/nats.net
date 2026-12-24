@@ -273,6 +273,10 @@ internal class NatsJSConsume<TMsg> : NatsSubBase
             return;
         }
 
+        // The consumer must already exist if we're reconnecting
+        _consumerHasReplied = true;
+        _awaitingQuickRepull = false;
+
         long maxMsgs = 0;
         long maxBytes = 0;
 
