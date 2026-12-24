@@ -1,4 +1,3 @@
-#if NET8_0_OR_GREATER
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -19,7 +18,9 @@ internal sealed class TestCertificates : IDisposable
         Directory.CreateDirectory(_dir);
         Ca = CreateCa("NATS test CA");
         CaFile = Path.Combine(_dir, "ca.pem");
-        File.WriteAllText(CaFile, Ca.ExportCertificatePem());
+        File.WriteAllText(
+            CaFile,
+            "-----BEGIN CERTIFICATE-----\n" + Convert.ToBase64String(Ca.RawData, Base64FormattingOptions.InsertLineBreaks) + "\n-----END CERTIFICATE-----\n");
     }
 
     public X509Certificate2 Ca { get; }
@@ -82,10 +83,13 @@ internal sealed class TestCertificates : IDisposable
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+#if NET7_0_OR_GREATER
         request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false));
+#endif
 
         var serial = new byte[16];
-        RandomNumberGenerator.Fill(serial);
+        using (var rng = RandomNumberGenerator.Create())
+            rng.GetBytes(serial);
         serial[0] &= 0x7f;
         var now = DateTimeOffset.UtcNow;
         using var cert = request.Create(issuer, now.AddDays(-1), new DateTimeOffset(issuer.NotAfter).AddDays(-1), serial);
@@ -107,4 +111,3 @@ internal sealed class TestCertificates : IDisposable
         }
     }
 }
-#endif
