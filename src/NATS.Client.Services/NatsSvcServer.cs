@@ -83,7 +83,35 @@ public class NatsSvcServer : INatsSvcServer
     public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
     {
         queueGroup ??= _config.UseQueueGroup ? _config.QueueGroup : null;
-        return AddEndpointInternalAsync<T>(handler, name, subject, queueGroup, metadata, serializer, cancellationToken);
+        return AddEndpointInternalAsync<T>(handler, name, subject, queueGroup, metadata, serializer, concurrency: null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Adds a new endpoint.
+    /// </summary>
+    /// <param name="handler">Callback for handling incoming messages.</param>
+    /// <param name="opts">Endpoint options. A null <see cref="NatsSvcEndpointOpts.Concurrency"/> uses <see cref="NatsSvcConfig.EndpointConcurrency"/>.</param>
+    /// <param name="name">Optional endpoint name.</param>
+    /// <param name="subject">Optional endpoint subject.</param>
+    /// <param name="queueGroup">Queue group name (defaults to service group's).</param>
+    /// <param name="metadata">Optional endpoint metadata.</param>
+    /// <param name="serializer">Serializer to use when deserializing incoming messages (defaults to connection's serializer).</param>
+    /// <param name="cancellationToken">A <see cref="CancellationToken"/> used to stop the endpoint.</param>
+    /// <typeparam name="T">Serialization type for messages received.</typeparam>
+    /// <returns>A <seealso cref="ValueTask"/> representing the asynchronous operation.</returns>
+    /// <remarks>
+    /// One of name or subject must be specified.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
+    public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
+    {
+        if (opts is null)
+        {
+            throw new ArgumentNullException(nameof(opts));
+        }
+
+        queueGroup ??= _config.UseQueueGroup ? _config.QueueGroup : null;
+        return AddEndpointInternalAsync<T>(handler, name, subject, queueGroup, metadata, serializer, opts.Concurrency, cancellationToken);
     }
 
     /// <summary>
@@ -261,14 +289,15 @@ public class NatsSvcServer : INatsSvcServer
         }
     }
 
-    private async ValueTask AddEndpointInternalAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, string? name, string? subject, string? queueGroup, IDictionary<string, string>? metadata, INatsDeserialize<T>? serializer, CancellationToken cancellationToken)
+    private async ValueTask AddEndpointInternalAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, string? name, string? subject, string? queueGroup, IDictionary<string, string>? metadata, INatsDeserialize<T>? serializer, int? concurrency, CancellationToken cancellationToken)
     {
         serializer ??= _nats.Opts.SerializerRegistry.GetDeserializer<T>();
 
         var epSubject = subject ?? name ?? throw new NatsSvcException("Either name or subject must be specified");
         var epName = name ?? epSubject.Replace(".", "-");
+        var resolvedConcurrency = concurrency ?? _config.EndpointConcurrency;
 
-        var ep = new NatsSvcEndpoint<T>(_nats, queueGroup, epName, handler, epSubject, metadata, serializer, opts: default, concurrency: _config.EndpointConcurrency, cancellationToken);
+        var ep = new NatsSvcEndpoint<T>(_nats, queueGroup, epName, handler, epSubject, metadata, serializer, opts: default, concurrency: resolvedConcurrency, cancellationToken);
 
         if (!_endPoints.TryAdd(epName, ep))
         {
@@ -450,7 +479,38 @@ public class NatsSvcServer : INatsSvcServer
             var epSubject = subject != null ? $"{GroupName}{_dot}{subject}" : null;
             queueGroup ??= QueueGroup ?? (_server._config.UseQueueGroup ? _server._config.QueueGroup : null);
             serializer ??= _server._nats.Opts.SerializerRegistry.GetDeserializer<T>();
-            return _server.AddEndpointInternalAsync(handler, name, epSubject, queueGroup, metadata, serializer, cancellationToken);
+            return _server.AddEndpointInternalAsync(handler, name, epSubject, queueGroup, metadata, serializer, concurrency: null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Adds a new endpoint.
+        /// </summary>
+        /// <param name="handler">Callback for handling incoming messages.</param>
+        /// <param name="opts">Endpoint options. A null <see cref="NatsSvcEndpointOpts.Concurrency"/> uses <see cref="NatsSvcConfig.EndpointConcurrency"/>.</param>
+        /// <param name="name">Optional endpoint name.</param>
+        /// <param name="subject">Optional endpoint subject.</param>
+        /// <param name="queueGroup">Queue group name (defaults to service group's).</param>
+        /// <param name="metadata">Optional endpoint metadata.</param>
+        /// <param name="serializer">Serializer to use when deserializing incoming messages (defaults to connection's serializer).</param>
+        /// <param name="cancellationToken">A <see cref="CancellationToken"/> used to stop the endpoint.</param>
+        /// <typeparam name="T">Serialization type for messages received.</typeparam>
+        /// <returns>A <seealso cref="ValueTask"/> representing the asynchronous operation.</returns>
+        /// <remarks>
+        /// One of name or subject must be specified.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
+        public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
+        {
+            if (opts is null)
+            {
+                throw new ArgumentNullException(nameof(opts));
+            }
+
+            subject ??= name;
+            var epSubject = subject != null ? $"{GroupName}{_dot}{subject}" : null;
+            queueGroup ??= QueueGroup ?? (_server._config.UseQueueGroup ? _server._config.QueueGroup : null);
+            serializer ??= _server._nats.Opts.SerializerRegistry.GetDeserializer<T>();
+            return _server.AddEndpointInternalAsync(handler, name, epSubject, queueGroup, metadata, serializer, opts.Concurrency, cancellationToken);
         }
 
         /// <summary>
