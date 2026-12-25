@@ -13,6 +13,7 @@ internal class UserCredentials
         NKey = authOpts.NKey;
         Token = authOpts.Token;
         AuthCredCallback = authOpts.AuthCredCallback;
+        NKeysOptions = authOpts.NKeysOptions;
 
 #if NETSTANDARD2_0
 #pragma warning disable CS8604 // Possible null reference argument.
@@ -46,6 +47,8 @@ internal class UserCredentials
 
     public Func<Uri, CancellationToken, ValueTask<NatsAuthCred>>? AuthCredCallback { get; }
 
+    public NKeysOptions? NKeysOptions { get; }
+
     public string? Sign(string? nonce, string? seed = null)
     {
         seed ??= Seed;
@@ -53,9 +56,17 @@ internal class UserCredentials
         if (seed == null || nonce == null)
             return null;
 
-        using var kp = KeyPair.FromSeed(seed.AsSpan());
-        var signature = new byte[64];
-        kp.Sign(Encoding.ASCII.GetBytes(nonce), signature);
+        using var kp = FromSeed(seed);
+        var signature = new byte[kp.SignatureSize];
+        if (kp.Algorithm == NKeysAlgorithm.Ed25519)
+        {
+            kp.Sign(Encoding.ASCII.GetBytes(nonce), signature);
+        }
+        else
+        {
+            // ML-DSA signatures over the nonce are bound to their use by a context string.
+            kp.Sign(Encoding.ASCII.GetBytes(nonce), signature, NKeysContexts.ClientAuthNonceV1);
+        }
 
         return Convert.ToBase64String(signature);
     }
@@ -98,7 +109,7 @@ internal class UserCredentials
                 if (!string.IsNullOrEmpty(authCred.Secret))
                 {
                     seed = authCred.Secret;
-                    using (var kp = KeyPair.FromSeed(seed.AsSpan()))
+                    using (var kp = FromSeed(seed))
                     {
                         opts.NKey = kp.GetPublicKey();
                     }
@@ -142,6 +153,9 @@ internal class UserCredentials
         // omit auth_required from INFO but still expect a signature from NKey clients.
         opts.Sig = info is { Nonce: { } } ? Sign(info.Nonce, seed) : null;
     }
+
+    private KeyPair FromSeed(string seed) =>
+        NKeysOptions == null ? KeyPair.FromSeed(seed.AsSpan()) : KeyPair.FromSeed(seed.AsSpan(), NKeysOptions);
 
     private (string, string) LoadCredsContent(string creds)
     {
