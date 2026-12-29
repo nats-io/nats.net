@@ -62,6 +62,20 @@ public class IntroPage
             {
             }
         }
+
+        #region update-ttl
+        var sessions = await kv.CreateStoreAsync(new NatsKVConfig("sessions")
+        {
+            History = 1,
+            LimitMarkerTTL = TimeSpan.FromMinutes(1),
+        });
+
+        var revision = await sessions.CreateAsync("session.123", "original", TimeSpan.FromMinutes(10));
+        revision = await sessions.UpdateAsync("session.123", "updated", revision, TimeSpan.FromMinutes(30));
+        #endregion
+
+        // Leave the example ready to run again.
+        await sessions.DeleteAsync("session.123", new NatsKVDeleteOpts { Revision = revision });
     }
 
     #region order
