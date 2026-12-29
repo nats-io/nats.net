@@ -61,6 +61,7 @@ public class NatsKVStore : INatsKVStore
     private static readonly NatsKVException KeyCannotStartOrEndWithPeriodException = new("Key cannot start or end with a period");
     private static readonly NatsKVException KeyContainsInvalidCharactersException = new("Key contains invalid characters");
     private static readonly NatsKVException ThisStoreDoesNotSupportTTLException = new("This store does not support TTL");
+    private static readonly NatsKVException UpdateTTLRequiresSingleRevisionException = new("Updating with TTL requires a bucket history of 1");
     private readonly INatsJSStream _stream;
     private readonly NatsKVOpts _opts;
     private readonly string _kvBucket;
@@ -697,6 +698,19 @@ public class NatsKVStore : INatsKVStore
         }
 
         return TimeSpan.Zero;
+    }
+
+    internal ValueTask<NatsResult<ulong>> TryUpdateWithTtlAsync<T>(string key, T value, ulong revision, TimeSpan ttl, INatsSerialize<T>? serializer, CancellationToken cancellationToken)
+    {
+        if (!_supportsTTL)
+            return new(ThisStoreDoesNotSupportTTLException);
+
+        // Expiring the latest revision could expose an older value. GetStatusAsync refreshes this snapshot.
+        if (_stream.Info.Config.MaxMsgsPerSubject != 1)
+            return new(UpdateTTLRequiresSingleRevisionException);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return TryUpdateInternalAsync(key, value, revision, ttl, serializer, cancellationToken);
     }
 
     internal async ValueTask<NatsKVWatcher<T>> WatchInternalAsync<T>(IEnumerable<string> keys, INatsDeserialize<T>? serializer = default, NatsKVWatchOpts? opts = default, CancellationToken cancellationToken = default)

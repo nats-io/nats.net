@@ -61,3 +61,27 @@ Key/Value Store supports watchers that allow you to be notified when a value is 
 bucket. Let's see how we can use watchers to be notified when a value is added to our bucket:
 
 [!code-csharp[](../../../../tests/NATS.Net.DocsExamples/KeyValueStore/IntroPage.cs#watch)]
+
+## Change or refresh a key's TTL
+
+On NATS Server 2.11 or later, enable per-key expiration by setting `LimitMarkerTTL` to at least one second.
+This setting controls how long the server retains expiration markers. Supply the lifetime of the value
+separately on each write, using whole seconds. Import `NATS.Client.KeyValueStore` for the TTL update overloads.
+
+[!code-csharp[](../../../../tests/NATS.Net.DocsExamples/KeyValueStore/IntroPage.cs#update-ttl)]
+
+JetStream checks the key's revision and writes the new value and TTL together. If another writer has
+changed the key, `UpdateAsync` throws `NatsKVWrongLastRevisionException` and `TryUpdateAsync` returns
+the error. The current value and its expiration stay unchanged.
+
+For sliding expiration, republish the same value with its current revision and the desired TTL on each
+access. The lifetime starts at the successful write. Each refresh creates a new revision and sends a
+`Put` to watchers. Use the returned revision for the next update. Starting with NATS Server 2.11.2,
+watchers also receive a `Purge` when the per-key TTL expires.
+
+Omitting the TTL or passing `TimeSpan.Zero` removes the custom expiration. The bucket's `MaxAge` still applies.
+
+Keep `History` at one. Expiring a newer revision can expose an older value if the bucket retains history.
+Positive TTL updates check the store's cached history setting. After reconfiguring the bucket, call
+`GetStatusAsync()` or reopen the store to refresh it. The server does not check the history setting as
+part of the conditional write.
