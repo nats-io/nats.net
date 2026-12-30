@@ -73,6 +73,13 @@ public record NatsAuthOpts
     /// </summary>
     public Func<Uri, CancellationToken, ValueTask<NatsAuthCred>>? AuthCredCallback { get; init; }
 
+    /// <summary>
+    /// Options for reading the NKey seed and signing the server nonce, such as the ML-DSA
+    /// implementation used with a post-quantum seed. When not set, the NKeys defaults are
+    /// used: the platform implementations, which are not available on every operating system.
+    /// </summary>
+    public NATS.NKeys.NKeysOptions? NKeysOptions { get; init; }
+
     public bool IsAnonymous => string.IsNullOrEmpty(Username)
                                && string.IsNullOrEmpty(Password)
                                && string.IsNullOrEmpty(Token)
