@@ -47,3 +47,9 @@ jobs:
 
       - name: Test
         run: dotnet test examples/Example.NatsIODocs/Example.NatsIODocs.csproj -c Release
+
+      # File-based apps shown on the docs getting started page; they target demo.nats.io, so build only
+      - name: Build getting started examples
+        run: |
+          dotnet build examples/Example.NatsIODocs/getting-started/publish.cs
+          dotnet build examples/Example.NatsIODocs/getting-started/subscribe.cs

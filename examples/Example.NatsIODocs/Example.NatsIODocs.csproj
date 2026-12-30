@@ -24,6 +24,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- File-based apps, run with "dotnet run <file>.cs"; not part of this project -->
+        <Compile Remove="getting-started\**" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\..\src\NATS.Net\NATS.Net.csproj" />
     </ItemGroup>
 
