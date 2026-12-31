@@ -32,6 +32,7 @@ internal class NatsJSFetch<TMsg> : NatsSubBase
 
     private long _pendingMsgs;
     private long _pendingBytes;
+    private volatile bool _draining;
 
     public NatsJSFetch(
         long maxMsgs,
@@ -96,6 +97,11 @@ internal class NatsJSFetch<TMsg> : NatsSubBase
             static state =>
             {
                 var self = (NatsJSFetch<TMsg>)state!;
+
+                // A drain is ending the subscription behind a PING/PONG fence.
+                if (self._draining)
+                    return;
+
                 self._notificationChannel?.Notify(NatsJSTimeoutNotification.Default);
 
                 self.EndSubscription(NatsSubEndReason.IdleHeartbeatTimeout);
@@ -156,6 +162,10 @@ internal class NatsJSFetch<TMsg> : NatsSubBase
         if (_idle == TimeSpan.Zero)
             return;
 
+        // Once draining, the heartbeat timer stays stopped.
+        if (_draining)
+            return;
+
         _hbTimer.Change(_hbTimeout, Timeout.Infinite);
     }
 
@@ -204,6 +214,12 @@ internal class NatsJSFetch<TMsg> : NatsSubBase
             replyTo: Subject,
             serializer: NatsJSJsonSerializer<ConsumerGetnextRequest>.Default,
             cancellationToken: CancellationToken.None);
+    }
+
+    protected override void StopDelivery()
+    {
+        _draining = true;
+        StopHeartbeatTimer();
     }
 
     protected override async ValueTask ReceiveInternalAsync(

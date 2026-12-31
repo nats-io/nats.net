@@ -220,6 +220,18 @@ public record NatsJSNextOpts
     /// Defines a group name and constraints for minimum pending messages and acknowledgments.
     /// </summary>
     public NatsJSPriorityGroupOpts? PriorityGroup { get; init; }
+
+    /// <summary>
+    /// When true, cancelling the token passed to NextAsync drains the request
+    /// (unsubscribe, wait for a message already sent by the server) and returns
+    /// that message if there is one, instead of dropping it. If no message arrives,
+    /// the call throws <see cref="OperationCanceledException"/> as it does without
+    /// this option. (default: false)
+    /// </summary>
+    /// <remarks>
+    /// Only the standard pull consumer honors this; it has no effect on ordered consumers.
+    /// </remarks>
+    public bool DrainOnCancel { get; init; }
 }
 
 /// <summary>
@@ -254,6 +266,19 @@ public record NatsJSFetchOpts
     /// Defines a group name and constraints for minimum pending messages and acknowledgments.
     /// </summary>
     public NatsJSPriorityGroupOpts? PriorityGroup { get; init; }
+
+    /// <summary>
+    /// When true, cancelling the token passed to FetchAsync or FetchNoWaitAsync drains
+    /// the fetch (unsubscribe, deliver the messages already sent by the server so
+    /// handlers can ACK or NAK them, then complete) and leaves the connection usable,
+    /// instead of stopping immediately and dropping those messages. (default: false)
+    /// </summary>
+    /// <remarks>
+    /// Only the standard pull consumer honors this. Ordered consumers
+    /// (see <see cref="NatsJSOrderedConsumer"/>) do not ACK and always stop promptly
+    /// on cancel, so the option has no effect there.
+    /// </remarks>
+    public bool DrainOnCancel { get; init; }
 
     /// <summary>
     /// Does not wait for messages to be available
