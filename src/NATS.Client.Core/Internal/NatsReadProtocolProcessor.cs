@@ -45,7 +45,7 @@ internal sealed class NatsReadProtocolProcessor : IAsyncDisposable
         // received, in plaintext, by the reader before it.
         _infoReceived = waitForInfoSignal.Task.IsCompleted;
         _pingCommands = new ConcurrentQueue<PingCommand>();
-        _socketReader = new SocketReader(socketConnection, connection.Opts.ReaderBufferSize, connection.Counter, connection.Opts.LoggerFactory);
+        _socketReader = new SocketReader(socketConnection, connection.Opts.ReaderBufferSize, connection.Opts.LoggerFactory);
         _readLoop = Task.Run(ReadLoopAsync);
     }
 
@@ -196,8 +196,6 @@ internal sealed class NatsReadProtocolProcessor : IAsyncDisposable
                     {
                         NatsProtocolViolationException.Throw("Expected INFO as the first message from the server");
                     }
-
-                    Interlocked.Increment(ref _connection.Counter.ReceivedMessages);
 
                     // Optimize for Msg parsing, Inline async code
                     if (code == ServerOpCodes.Msg)
@@ -512,7 +510,6 @@ internal sealed class NatsReadProtocolProcessor : IAsyncDisposable
         {
             // reaches invalid line, log warn and try to get newline and go to nextloop.
             _logger.LogWarning(NatsLogEvents.Protocol, "Reached invalid line");
-            Interlocked.Decrement(ref _connection.Counter.ReceivedMessages);
 
             var position = buffer.PositionOf((byte)'\n');
             if (position == null)

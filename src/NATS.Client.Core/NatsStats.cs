@@ -1,5 +1,6 @@
 namespace NATS.Client.Core;
 
+[Obsolete("No longer populated. Use the metrics of the NatsTelemetry.SourceName (\"NATS.Net\") meter instead.")]
 public readonly record struct NatsStats
 (
     long SentBytes,
@@ -8,21 +9,3 @@ public readonly record struct NatsStats
     long SentMessages,
     long ReceivedMessages,
     long SubscriptionCount);
-
-internal sealed class ConnectionStatsCounter
-{
-    // for operate Interlocked.Increment/Decrement/Add, expose field as public
-#pragma warning disable SA1401
-    public long SentBytes;
-    public long SentMessages;
-    public long PendingMessages;
-    public long ReceivedBytes;
-    public long ReceivedMessages;
-    public long SubscriptionCount;
-#pragma warning restore SA1401
-
-    public NatsStats ToStats()
-    {
-        return new NatsStats(SentBytes, ReceivedBytes, PendingMessages, SentMessages, ReceivedMessages, SubscriptionCount);
-    }
-}
