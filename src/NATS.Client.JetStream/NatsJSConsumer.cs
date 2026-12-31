@@ -219,6 +219,17 @@ public class NatsJSConsumer : INatsJSConsumer
         f.MarkReaderActive();
         try
         {
+            if (opts.DrainOnCancel)
+            {
+                await foreach (var natsJSMsg in ReadAllDrainOnCancelAsync(f, cancellationToken).ConfigureAwait(false))
+                {
+                    return natsJSMsg;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
+
             await foreach (var natsJSMsg in f.Msgs.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 return natsJSMsg;
@@ -246,6 +257,18 @@ public class NatsJSConsumer : INatsJSConsumer
         fc.MarkReaderActive();
         try
         {
+            if (opts.DrainOnCancel)
+            {
+                await foreach (var jsMsg in ReadAllDrainOnCancelAsync(fc, cancellationToken).ConfigureAwait(false))
+                {
+                    fc.StopHeartbeatTimer();
+                    yield return jsMsg;
+                    fc.ResetHeartbeatTimer();
+                }
+
+                yield break;
+            }
+
             while (!cancellationToken.IsCancellationRequested)
             {
                 // We have to check calls individually since we can't use yield return in try-catch blocks.
@@ -351,7 +374,11 @@ public class NatsJSConsumer : INatsJSConsumer
         fc.MarkReaderActive();
         try
         {
-            await foreach (var jsMsg in fc.Msgs.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            var msgs = opts.DrainOnCancel
+                ? ReadAllDrainOnCancelAsync(fc, cancellationToken)
+                : fc.Msgs.ReadAllAsync(cancellationToken);
+
+            await foreach (var jsMsg in msgs.ConfigureAwait(false))
             {
                 // if yield is blocked by the application code, we don't want
                 // heartbeat timer kicking in and issuing unnecessary pull requests.
@@ -618,5 +645,50 @@ public class NatsJSConsumer : INatsJSConsumer
     {
         if (Info.Config.PriorityPolicy == ConsumerConfigPriorityPolicy.PinnedClient)
             throw new NatsJSException($"Pinned client priority policy is not allowed with {operation}. Use Consume instead.");
+    }
+
+    // Reads a fetch until its channel completes. When the token is cancelled it starts a
+    // drain (UNSUB, then a PING/PONG fence) and keeps reading, so messages the server had
+    // already sent are yielded instead of dropped.
+    private async IAsyncEnumerable<NatsJSMsg<T>> ReadAllDrainOnCancelAsync<T>(NatsJSFetch<T> fc, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var draining = false;
+        var drainTask = default(ValueTask);
+        try
+        {
+            while (true)
+            {
+                // WaitToReadAsync throws if the token is already cancelled, even with
+                // buffered messages, so this is the one place that reacts to cancellation.
+                bool ready;
+                try
+                {
+                    ready = await fc.Msgs.WaitToReadAsync(draining ? CancellationToken.None : cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!draining)
+                {
+                    draining = true;
+                    drainTask = fc.DrainAsync();
+                    continue;
+                }
+
+                if (!ready)
+                    yield break;
+
+                while (draining || !cancellationToken.IsCancellationRequested)
+                {
+                    if (!fc.Msgs.TryRead(out var jsMsg))
+                        break;
+
+                    yield return jsMsg;
+                }
+            }
+        }
+        finally
+        {
+            // DrainAsync swallows cancellation and connection errors, so this does not throw.
+            if (draining)
+                await drainTask.ConfigureAwait(false);
+        }
     }
 }

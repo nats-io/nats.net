@@ -231,7 +231,8 @@ public class NatsJSOrderedConsumer : INatsJSConsumer
 
             try
             {
-                var fetchOpts = opts with { MaxMsgs = opts.MaxMsgs - processed, MaxBytes = opts.MaxBytes - bytesProcessed };
+                // Ordered consumers do not ACK, so there is nothing to gain from a drain on cancel.
+                var fetchOpts = opts with { MaxMsgs = opts.MaxMsgs - processed, MaxBytes = opts.MaxBytes - bytesProcessed, DrainOnCancel = false };
 
                 await foreach (var msg in consumer.FetchAsync(fetchOpts, serializer, cancellationToken))
                 {
@@ -300,7 +301,8 @@ public class NatsJSOrderedConsumer : INatsJSConsumer
 
             try
             {
-                var fetchOpts = opts with { MaxMsgs = opts.MaxMsgs - processed, MaxBytes = opts.MaxBytes - bytesProcessed };
+                // Ordered consumers do not ACK, so there is nothing to gain from a drain on cancel.
+                var fetchOpts = opts with { MaxMsgs = opts.MaxMsgs - processed, MaxBytes = opts.MaxBytes - bytesProcessed, DrainOnCancel = false };
 
                 await foreach (var msg in consumer.FetchNoWaitAsync(fetchOpts, serializer, cancellationToken))
                 {
