@@ -42,7 +42,6 @@ internal sealed class CommandWriter : IAsyncDisposable
     private readonly object _lock = new();
 #endif
     private readonly CancellationTokenSource _cts;
-    private readonly ConnectionStatsCounter _counter;
     private readonly Memory<byte> _consolidateMem = new byte[SendMemSize].AsMemory();
     private readonly TimeSpan _defaultCommandTimeout;
     private readonly TimeSpan _socketWriteTimeout;
@@ -61,7 +60,7 @@ internal sealed class CommandWriter : IAsyncDisposable
     private CancellationTokenSource? _ctsReader;
     private volatile bool _disposed;
 
-    public CommandWriter(string name, NatsConnection connection, ObjectPool pool, NatsOpts opts, ConnectionStatsCounter counter, Action<PingCommand> enqueuePing, TimeSpan? overrideCommandTimeout = default)
+    public CommandWriter(string name, NatsConnection connection, ObjectPool pool, NatsOpts opts, Action<PingCommand> enqueuePing, TimeSpan? overrideCommandTimeout = default)
     {
         _logger = opts.LoggerFactory.CreateLogger<CommandWriter>();
         _trace = _logger.IsEnabled(LogLevel.Trace);
@@ -73,7 +72,6 @@ internal sealed class CommandWriter : IAsyncDisposable
         // avoid defining another option.
         _arrayPoolInitialSize = opts.WriterBufferSize / 256;
 
-        _counter = counter;
         _defaultCommandTimeout = overrideCommandTimeout ?? opts.CommandTimeout;
         _socketWriteTimeout = opts.SocketWriteTimeout;
         _enqueuePing = enqueuePing;
@@ -763,8 +761,6 @@ internal sealed class CommandWriter : IAsyncDisposable
             _flushTask = null;
             return;
         }
-
-        Interlocked.Add(ref _counter.PendingMessages, 1);
 
         _channelSize.Writer.TryWrite(size);
         var flush = _pipeWriter.FlushAsync();
