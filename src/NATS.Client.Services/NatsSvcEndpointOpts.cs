@@ -3,7 +3,7 @@ namespace NATS.Client.Services;
 /// <summary>
 /// Options for one service endpoint.
 /// </summary>
-public sealed class NatsSvcEndpointOpts
+public sealed record NatsSvcEndpointOpts
 {
     private readonly int? _concurrency;
 

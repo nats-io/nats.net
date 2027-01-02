@@ -89,8 +89,8 @@ public class NatsSvcServer : INatsSvcServer
     /// <summary>
     /// Adds a new endpoint.
     /// </summary>
-    /// <param name="handler">Callback for handling incoming messages.</param>
     /// <param name="opts">Endpoint options. A null <see cref="NatsSvcEndpointOpts.Concurrency"/> uses <see cref="NatsSvcConfig.EndpointConcurrency"/>.</param>
+    /// <param name="handler">Callback for handling incoming messages.</param>
     /// <param name="name">Optional endpoint name.</param>
     /// <param name="subject">Optional endpoint subject.</param>
     /// <param name="queueGroup">Queue group name (defaults to service group's).</param>
@@ -103,7 +103,7 @@ public class NatsSvcServer : INatsSvcServer
     /// One of name or subject must be specified.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
-    public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
+    public ValueTask AddEndpointAsync<T>(NatsSvcEndpointOpts opts, Func<NatsSvcMsg<T>, ValueTask> handler, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
     {
         if (opts is null)
         {
@@ -485,8 +485,8 @@ public class NatsSvcServer : INatsSvcServer
         /// <summary>
         /// Adds a new endpoint.
         /// </summary>
-        /// <param name="handler">Callback for handling incoming messages.</param>
         /// <param name="opts">Endpoint options. A null <see cref="NatsSvcEndpointOpts.Concurrency"/> uses <see cref="NatsSvcConfig.EndpointConcurrency"/>.</param>
+        /// <param name="handler">Callback for handling incoming messages.</param>
         /// <param name="name">Optional endpoint name.</param>
         /// <param name="subject">Optional endpoint subject.</param>
         /// <param name="queueGroup">Queue group name (defaults to service group's).</param>
@@ -499,7 +499,7 @@ public class NatsSvcServer : INatsSvcServer
         /// One of name or subject must be specified.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="opts"/> is <c>null</c>.</exception>
-        public ValueTask AddEndpointAsync<T>(Func<NatsSvcMsg<T>, ValueTask> handler, NatsSvcEndpointOpts opts, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
+        public ValueTask AddEndpointAsync<T>(NatsSvcEndpointOpts opts, Func<NatsSvcMsg<T>, ValueTask> handler, string? name = default, string? subject = default, string? queueGroup = default, IDictionary<string, string>? metadata = default, INatsDeserialize<T>? serializer = default, CancellationToken cancellationToken = default)
         {
             if (opts is null)
             {

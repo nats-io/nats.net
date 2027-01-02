@@ -594,7 +594,7 @@ public class ServicesTests
         await nats.ConnectRetryAsync();
         var svc = new NatsSvcContext(nats);
 
-        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0"), cancellationToken);
+        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0") { EndpointConcurrency = 4 }, cancellationToken);
 
         var serialInFlight = 0;
         var serialMax = 0;
@@ -607,6 +607,7 @@ public class ServicesTests
         var releaseHandlers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await s1.AddEndpointAsync<int>(
+            opts: new NatsSvcEndpointOpts { Concurrency = 1 },
             handler: async m =>
             {
                 ObserveInFlight(ref serialInFlight, ref serialMax);
@@ -623,12 +624,12 @@ public class ServicesTests
                     Interlocked.Decrement(ref serialInFlight);
                 }
             },
-            opts: new NatsSvcEndpointOpts { Concurrency = 1 },
             name: "serial",
             cancellationToken: cancellationToken);
 
         var group = await s1.AddGroupAsync("g", cancellationToken: cancellationToken);
         await group.AddEndpointAsync<int>(
+            opts: new NatsSvcEndpointOpts { Concurrency = 4 },
             handler: async m =>
             {
                 ObserveInFlight(ref parallelInFlight, ref parallelMax);
@@ -645,7 +646,6 @@ public class ServicesTests
                     Interlocked.Decrement(ref parallelInFlight);
                 }
             },
-            opts: new NatsSvcEndpointOpts { Concurrency = 4 },
             name: "parallel",
             cancellationToken: cancellationToken);
 
@@ -658,8 +658,8 @@ public class ServicesTests
 
         await Task.WhenAll(serialFirst.Task, parallelAllStarted.Task).WaitAsync(cancellationToken);
 
-        // Held handlers make the plateau the max in flight. The serial endpoint
-        // stays on its first request, and the other stops at four.
+        // The service allows 4 handlers at once. The serial endpoint overrides
+        // that to 1, so it stays on its first request. The other endpoint stays at 4.
         await Task.Delay(500, cancellationToken);
         Assert.Equal(1, Volatile.Read(ref serialStarted));
         Assert.Equal(1, Volatile.Read(ref serialMax));
@@ -701,6 +701,7 @@ public class ServicesTests
         var releaseHandlers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await s1.AddEndpointAsync<int>(
+            opts: new NatsSvcEndpointOpts { Concurrency = null },
             handler: async m =>
             {
                 ObserveInFlight(ref inFlight, ref maxInFlight);
@@ -717,7 +718,6 @@ public class ServicesTests
                     Interlocked.Decrement(ref inFlight);
                 }
             },
-            opts: new NatsSvcEndpointOpts { Concurrency = null },
             name: "e1",
             cancellationToken: cancellationToken);
 
@@ -742,8 +742,13 @@ public class ServicesTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public void Endpoint_opts_concurrency_must_be_at_least_one(int concurrency) =>
+    public void Endpoint_opts_concurrency_must_be_at_least_one(int concurrency)
+    {
         Assert.Throws<ArgumentOutOfRangeException>(() => new NatsSvcEndpointOpts { Concurrency = concurrency });
+
+        var opts = new NatsSvcEndpointOpts();
+        Assert.Throws<ArgumentOutOfRangeException>(() => opts with { Concurrency = concurrency });
+    }
 
     [Fact]
     public async Task Add_end_point_throws_when_opts_is_null()
@@ -761,15 +766,46 @@ public class ServicesTests
 
         var serverException = Assert.Throws<ArgumentNullException>(() =>
         {
-            s1.AddEndpointAsync<int>(_ => ValueTask.CompletedTask, opts: null!, cancellationToken: cancellationToken);
+            s1.AddEndpointAsync<int>(null!, _ => ValueTask.CompletedTask, cancellationToken: cancellationToken);
         });
         Assert.Equal("opts", serverException.ParamName);
 
         var groupException = Assert.Throws<ArgumentNullException>(() =>
         {
-            group.AddEndpointAsync<int>(_ => ValueTask.CompletedTask, opts: null!, cancellationToken: cancellationToken);
+            group.AddEndpointAsync<int>(null!, _ => ValueTask.CompletedTask, cancellationToken: cancellationToken);
         });
         Assert.Equal("opts", groupException.ParamName);
+    }
+
+    [Fact]
+    public async Task Add_end_point_with_a_null_name_and_a_subject_uses_the_original_overload()
+    {
+        var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = cts.Token;
+
+        await using var server = await NatsServerProcess.StartAsync();
+        await using var nats = new NatsConnection(new NatsOpts { Url = server.Url });
+        await nats.ConnectRetryAsync();
+        var svc = new NatsSvcContext(nats);
+
+        await using var s1 = (NatsSvcServer)await svc.AddServiceAsync(new NatsSvcConfig("s1", "1.0.0"), cancellationToken);
+        var group = await s1.AddGroupAsync("g", cancellationToken: cancellationToken);
+
+        // This call used to be ambiguous once the opts overload put NatsSvcEndpointOpts
+        // in the name position. It must bind to the original overload again.
+        await s1.AddEndpointAsync<int>(
+            async m => await m.ReplyAsync(m.Data, cancellationToken: cancellationToken),
+            null,
+            "orders.created",
+            cancellationToken: cancellationToken);
+        await group.AddEndpointAsync<int>(
+            async m => await m.ReplyAsync(m.Data + 1, cancellationToken: cancellationToken),
+            null,
+            "child",
+            cancellationToken: cancellationToken);
+
+        Assert.Equal(7, (await nats.RequestAsync<int, int>("orders.created", 7, cancellationToken: cancellationToken)).Data);
+        Assert.Equal(8, (await nats.RequestAsync<int, int>("g.child", 7, cancellationToken: cancellationToken)).Data);
     }
 
     [Fact]
